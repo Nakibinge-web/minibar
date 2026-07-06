@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Head, router, usePage } from '@inertiajs/react';
-import AppSidebarLayout from '@/layouts/app/app-sidebar-layout';
+import AppFullscreenLayout from '@/layouts/app/app-fullscreen-layout';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -209,7 +209,7 @@ export default function InventoryIndex({ bottles = { data: [], current_page: 1, 
     );
 
     return (
-        <AppSidebarLayout breadcrumbs={[
+        <AppFullscreenLayout breadcrumbs={[
             { title: 'Dashboard', href: '/dashboard' },
             { title: 'Inventory', href: '/inventory' },
         ]}>
@@ -591,6 +591,6 @@ export default function InventoryIndex({ bottles = { data: [], current_page: 1, 
                     setSelectedBottle(null);
                 }}
             />
-        </AppSidebarLayout>
+        </AppFullscreenLayout>
     );
 }

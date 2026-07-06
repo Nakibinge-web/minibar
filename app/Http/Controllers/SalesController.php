@@ -33,6 +33,8 @@ class SalesController extends Controller
             'bottles' => Bottle::where('current_stock', '>', 0)
                 ->orderBy('name')
                 ->get(['id', 'name', 'type', 'size', 'selling_price', 'current_stock']),
+            'allBottles' => Bottle::orderBy('name')->get(['id', 'name']),
+            'users' => \App\Models\User::orderBy('name')->get(['id', 'name']),
         ]);
     }
 
@@ -316,7 +318,7 @@ class SalesController extends Controller
                 'discount_amount'  => $discountAmount,
                 'total_amount'     => $totalAmount,
                 'profit_amount'    => $profitAmount,
-                'transaction_date' => $validated['transaction_date'] ?? $transaction->transaction_date,
+                'transaction_date' => now(),
             ]);
 
             $transaction->load(['bottle', 'user']);

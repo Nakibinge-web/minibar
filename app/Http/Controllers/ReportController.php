@@ -23,7 +23,7 @@ class ReportController extends Controller
      */
     public function index(): InertiaResponse
     {
-        return Inertia::render('Reports/Index');
+        return Inertia::render('reports/index');
     }
 
     /**
@@ -512,44 +512,138 @@ class ReportController extends Controller
     }
 
     /**
-     * Export report as PDF (basic HTML to PDF conversion)
+     * Export report as PDF using browser print
      */
-    public function exportPdf(Request $request): Response
+    public function exportPdf(Request $request): \Illuminate\Http\Response
     {
         $validated = $request->validate([
             'report_type' => 'required|string|in:daily,weekly,monthly,yearly,custom',
-            'date' => 'required_unless:report_type,custom|date|date_format:Y-m-d',
-            'year' => 'required_if:report_type,yearly|integer|min:2000|max:' . (date('Y') + 1),
-            'start_date' => 'required_if:report_type,custom|date|date_format:Y-m-d',
-            'end_date' => 'required_if:report_type,custom|date|date_format:Y-m-d|after_or_equal:start_date',
+            'date' => 'required_unless:report_type,custom,yearly|nullable|date|date_format:Y-m-d',
+            'year' => 'required_if:report_type,yearly|nullable|integer|min:2000|max:' . (date('Y') + 1),
+            'start_date' => 'required_if:report_type,custom|nullable|date|date_format:Y-m-d',
+            'end_date' => 'required_if:report_type,custom|nullable|date|date_format:Y-m-d|after_or_equal:start_date',
         ]);
 
         try {
-            // Get report data based on type
             $report = $this->getReportData($validated);
-            
-            // Generate HTML content for PDF
-            $htmlContent = $this->generateHtmlContent($report);
-            
-            // Generate filename
-            $filename = $this->generateFilename($validated, 'pdf');
+            $html = $this->generatePrintableHtml($report);
 
-            // Note: This is a basic HTML response. For proper PDF generation,
-            // a library like dompdf or wkhtmltopdf would be needed
-            return response($htmlContent)
-                ->header('Content-Type', 'text/html')
-                ->header('Content-Disposition', 'attachment; filename="' . $filename . '"')
-                ->header('Cache-Control', 'no-cache, no-store, must-revalidate')
-                ->header('Pragma', 'no-cache')
-                ->header('Expires', '0');
+            return response($html)->header('Content-Type', 'text/html; charset=UTF-8');
 
         } catch (\Exception $e) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Failed to export PDF report',
-                'code' => 'PDF_EXPORT_ERROR'
-            ], 500);
+            return response('Failed to generate PDF report: ' . $e->getMessage(), 500);
         }
+    }
+
+    /**
+     * Generate a printable HTML page that auto-triggers print dialog
+     */
+    protected function generatePrintableHtml(array $report): string
+    {
+        $type = ucfirst($report['report_type']);
+        $generated = now()->format('Y-m-d H:i:s');
+        $period = "{$report['period']['start_date']} to {$report['period']['end_date']}";
+        $s = $report['summary'];
+
+        $topBottlesRows = '';
+        foreach ($report['top_selling_bottles'] ?? [] as $b) {
+            $topBottlesRows .= "<tr>
+                <td>{$b->bottle->name}</td>
+                <td>{$b->total_quantity_sold}</td>
+                <td>" . number_format($b->total_revenue) . "</td>
+                <td>" . number_format($b->total_profit) . "</td>
+                <td>{$b->transaction_count}</td>
+            </tr>";
+        }
+
+        $dailyRows = '';
+        foreach ($report['daily_breakdown'] ?? [] as $day) {
+            $dailyRows .= "<tr>
+                <td>{$day['date']}</td>
+                <td>{$day['transaction_count']}</td>
+                <td>" . number_format($day['revenue']) . "</td>
+                <td>" . number_format($day['profit']) . "</td>
+                <td>{$day['items_sold']}</td>
+                <td>" . number_format($day['average_transaction_value']) . "</td>
+            </tr>";
+        }
+
+        $totalRevenue = number_format($s['total_revenue']);
+        $totalProfit = number_format($s['total_profit']);
+        $avgTransaction = number_format($s['average_transaction_value']);
+        $profitMargin = $s['profit_margin_percentage'];
+        $totalTransactions = $s['total_transactions'];
+        $totalItemsSold = $s['total_items_sold'];
+
+        $topBottlesSection = $topBottlesRows ? "
+<h2>Top Selling Bottles</h2>
+<table>
+  <thead><tr><th>Bottle</th><th>Qty Sold</th><th>Revenue (UGX)</th><th>Profit (UGX)</th><th>Transactions</th></tr></thead>
+  <tbody>{$topBottlesRows}</tbody>
+</table>" : '';
+
+        $dailySection = $dailyRows ? "
+<h2>Daily Breakdown</h2>
+<table>
+  <thead><tr><th>Date</th><th>Transactions</th><th>Revenue (UGX)</th><th>Profit (UGX)</th><th>Items Sold</th><th>Avg Value (UGX)</th></tr></thead>
+  <tbody>{$dailyRows}</tbody>
+</table>" : '';
+
+        return <<<HTML
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Sales Report - {$type}</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: Arial, sans-serif; font-size: 13px; color: #111; padding: 30px; }
+  h1 { font-size: 20px; margin-bottom: 4px; }
+  h2 { font-size: 15px; margin: 20px 0 8px; border-bottom: 1px solid #ccc; padding-bottom: 4px; }
+  p { margin-bottom: 4px; color: #555; }
+  table { width: 100%; border-collapse: collapse; margin-bottom: 16px; }
+  th { background: #f0f0f0; text-align: left; padding: 7px 10px; font-size: 12px; border: 1px solid #ddd; }
+  td { padding: 6px 10px; border: 1px solid #ddd; font-size: 12px; }
+  tr:nth-child(even) td { background: #fafafa; }
+  .summary-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 20px; }
+  .summary-card { border: 1px solid #ddd; border-radius: 6px; padding: 12px; }
+  .summary-card .label { font-size: 11px; color: #777; margin-bottom: 4px; }
+  .summary-card .value { font-size: 18px; font-weight: bold; }
+  @media print {
+    body { padding: 15px; }
+    .no-print { display: none; }
+  }
+</style>
+</head>
+<body>
+<div class="no-print" style="margin-bottom:20px;">
+  <button onclick="window.print()" style="padding:8px 20px;background:#111;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:13px;">
+    Print / Save as PDF
+  </button>
+</div>
+
+<h1>Mini Bar — {$type} Sales Report</h1>
+<p>Generated: {$generated}</p>
+<p>Period: {$period}</p>
+
+<h2>Summary</h2>
+<div class="summary-grid">
+  <div class="summary-card"><div class="label">Total Transactions</div><div class="value">{$totalTransactions}</div></div>
+  <div class="summary-card"><div class="label">Total Revenue (UGX)</div><div class="value">{$totalRevenue}</div></div>
+  <div class="summary-card"><div class="label">Total Profit (UGX)</div><div class="value">{$totalProfit}</div></div>
+  <div class="summary-card"><div class="label">Items Sold</div><div class="value">{$totalItemsSold}</div></div>
+  <div class="summary-card"><div class="label">Avg Transaction (UGX)</div><div class="value">{$avgTransaction}</div></div>
+  <div class="summary-card"><div class="label">Profit Margin</div><div class="value">{$profitMargin}%</div></div>
+</div>
+
+{$topBottlesSection}
+
+{$dailySection}
+
+<script>window.onload = function(){ window.print(); }</script>
+</body>
+</html>
+HTML;
     }
 
     /**
@@ -617,44 +711,6 @@ class ReportController extends Controller
     }
 
     /**
-     * Generate HTML content for PDF export
-     */
-    protected function generateHtmlContent(array $report): string
-    {
-        $html = "<!DOCTYPE html><html><head><title>Sales Report</title>";
-        $html .= "<style>body{font-family:Arial,sans-serif;margin:20px;}table{border-collapse:collapse;width:100%;margin:10px 0;}th,td{border:1px solid #ddd;padding:8px;text-align:left;}th{background-color:#f2f2f2;}</style>";
-        $html .= "</head><body>";
-        
-        $html .= "<h1>Bar Management System - " . ucfirst($report['report_type']) . " Sales Report</h1>";
-        $html .= "<p><strong>Generated:</strong> " . now()->format('Y-m-d H:i:s') . "</p>";
-        $html .= "<p><strong>Period:</strong> {$report['period']['start_date']} to {$report['period']['end_date']}</p>";
-        
-        // Summary table
-        $html .= "<h2>Summary</h2><table>";
-        $html .= "<tr><th>Metric</th><th>Value</th></tr>";
-        $html .= "<tr><td>Total Transactions</td><td>{$report['summary']['total_transactions']}</td></tr>";
-        $html .= "<tr><td>Total Revenue</td><td>\${$report['summary']['total_revenue']}</td></tr>";
-        $html .= "<tr><td>Total Profit</td><td>\${$report['summary']['total_profit']}</td></tr>";
-        $html .= "<tr><td>Total Items Sold</td><td>{$report['summary']['total_items_sold']}</td></tr>";
-        $html .= "<tr><td>Average Transaction Value</td><td>\${$report['summary']['average_transaction_value']}</td></tr>";
-        $html .= "<tr><td>Profit Margin %</td><td>{$report['summary']['profit_margin_percentage']}%</td></tr>";
-        $html .= "</table>";
-        
-        // Top selling bottles
-        if (!empty($report['top_selling_bottles'])) {
-            $html .= "<h2>Top Selling Bottles</h2><table>";
-            $html .= "<tr><th>Bottle Name</th><th>Quantity Sold</th><th>Revenue</th><th>Profit</th><th>Transactions</th></tr>";
-            
-            foreach ($report['top_selling_bottles'] as $bottle) {
-                $html .= "<tr><td>{$bottle->bottle->name}</td><td>{$bottle->total_quantity_sold}</td><td>\${$bottle->total_revenue}</td><td>\${$bottle->total_profit}</td><td>{$bottle->transaction_count}</td></tr>";
-            }
-            $html .= "</table>";
-        }
-        
-        $html .= "</body></html>";
-        
-        return $html;
-    }
 
     /**
      * Generate filename for export

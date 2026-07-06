@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Head, router } from '@inertiajs/react';
-import { AppShell } from '@/components/app-shell';
+import AppSidebarLayout from '@/layouts/app/app-sidebar-layout';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -70,6 +70,8 @@ interface Transaction {
 
 interface Props {
     bottles: Bottle[];
+    allBottles: { id: number; name: string }[];
+    users: { id: number; name: string }[];
 }
 
 interface ReceiptData {
@@ -81,7 +83,7 @@ interface ReceiptData {
     receiptNumber: string;
 }
 
-export default function SalesIndex({ bottles }: Props) {
+export default function SalesIndex({ bottles, allBottles, users }: Props) {
     const [cart, setCart] = useState<CartItem[]>([]);
     const [selectedBottle, setSelectedBottle] = useState<Bottle | null>(null);
     const [quantity, setQuantity] = useState(1);
@@ -94,8 +96,12 @@ export default function SalesIndex({ bottles }: Props) {
     const [transactions, setTransactions] = useState<Transaction[]>([]);
     const [transactionsLoading, setTransactionsLoading] = useState(false);
     const [showTransactionHistory, setShowTransactionHistory] = useState(false);
+    const [filterBottleId, setFilterBottleId] = useState('');
+    const [filterUserId, setFilterUserId] = useState('');
+    const [filterStartDate, setFilterStartDate] = useState('');
+    const [filterEndDate, setFilterEndDate] = useState('');
     const [editingTransaction, setEditingTransaction] = useState<Transaction | null>(null);
-    const [editForm, setEditForm] = useState({ quantity: 1, discount_amount: 0, transaction_date: '' });
+    const [editForm, setEditForm] = useState({ quantity: 1, discount_amount: 0 });
     const [editLoading, setEditLoading] = useState(false);
     const [editError, setEditError] = useState<string | null>(null);
     const [deleteConfirm, setDeleteConfirm] = useState<Transaction | null>(null);
@@ -267,15 +273,22 @@ export default function SalesIndex({ bottles }: Props) {
         }
     };
 
-    const loadTransactionHistory = async () => {
+    const loadTransactionHistory = async (overrides?: { bottleId?: string; userId?: string; startDate?: string; endDate?: string }) => {
         setTransactionsLoading(true);
         try {
-            const response = await fetch('/api/sales/history?limit=20', {
-                headers: {
-                    'Accept': 'application/json',
-                },
-            });
+            const params = new URLSearchParams({ limit: '100' });
+            const bottleId = overrides?.bottleId ?? filterBottleId;
+            const userId = overrides?.userId ?? filterUserId;
+            const startDate = overrides?.startDate ?? filterStartDate;
+            const endDate = overrides?.endDate ?? filterEndDate;
+            if (bottleId) params.set('bottle_id', bottleId);
+            if (userId) params.set('user_id', userId);
+            if (startDate) params.set('start_date', startDate);
+            if (endDate) params.set('end_date', endDate);
 
+            const response = await fetch(`/api/sales/history?${params.toString()}`, {
+                headers: { 'Accept': 'application/json' },
+            });
             const result = await response.json();
             if (result.success) {
                 setTransactions(result.data);
@@ -298,7 +311,6 @@ export default function SalesIndex({ bottles }: Props) {
         setEditForm({
             quantity: t.quantity,
             discount_amount: t.discount_amount ?? 0,
-            transaction_date: t.transaction_date.split('T')[0],
         });
         setEditError(null);
     };
@@ -362,19 +374,20 @@ export default function SalesIndex({ bottles }: Props) {
     };
 
     const formatCurrency = (amount: number) => {
+        const safe = isNaN(amount) ? 0 : amount;
         return new Intl.NumberFormat('en-UG', {
             style: 'currency',
             currency: 'UGX',
             minimumFractionDigits: 0,
             maximumFractionDigits: 0
-        }).format(amount);
+        }).format(safe);
     };
 
     // Group transactions into sales by transaction_date (same minute = same sale)
     const groupedSales = React.useMemo(() => {
         const groups: Record<string, Transaction[]> = {};
         transactions.forEach(t => {
-            const key = t.transaction_date.slice(0, 16); // "YYYY-MM-DDTHH:MM"
+            const key = t.transaction_date.slice(0, 19); // "YYYY-MM-DDTHH:MM:SS"
             if (!groups[key]) groups[key] = [];
             groups[key].push(t);
         });
@@ -382,11 +395,11 @@ export default function SalesIndex({ bottles }: Props) {
     }, [transactions]);
 
     const buildReceiptFromGroup = (group: Transaction[]): ReceiptData => {
-        const subtotal = group.reduce((s, t) => s + (t.unit_price * t.quantity), 0);
-        const discount = group.reduce((s, t) => s + (t.discount_amount ?? 0), 0);
-        const total = group.reduce((s, t) => s + t.total_amount, 0);
+        const subtotal = group.reduce((s, t) => s + (Number(t.unit_price) * Number(t.quantity)), 0);
+        const discount = group.reduce((s, t) => s + Number(t.discount_amount ?? 0), 0);
+        const total = group.reduce((s, t) => s + Number(t.total_amount), 0);
         return {
-            items: group.map(t => ({ bottle: t.bottle, quantity: t.quantity, unit_price: t.unit_price })),
+            items: group.map(t => ({ bottle: t.bottle, quantity: Number(t.quantity), unit_price: Number(t.unit_price) })),
             subtotal,
             discount,
             total,
@@ -432,7 +445,10 @@ export default function SalesIndex({ bottles }: Props) {
     };
 
     return (
-        <AppShell>
+        <AppSidebarLayout breadcrumbs={[
+            { title: 'Dashboard', href: '/dashboard' },
+            { title: 'Sales', href: '/sales' },
+        ]}>
             <Head title="Sales Management" />
             
             <div className="space-y-6">
@@ -444,9 +460,6 @@ export default function SalesIndex({ bottles }: Props) {
                             Record sales transactions and view sales history
                         </p>
                     </div>
-                    <Button variant="outline" onClick={() => router.visit('/dashboard')}>
-                        Back to Dashboard
-                    </Button>
                 </div>
 
                 {/* Success Message */}
@@ -820,13 +833,68 @@ export default function SalesIndex({ bottles }: Props) {
                                         <Receipt className="mr-2 h-4 w-4" />
                                         View All Receipts
                                     </Button>
-                                    <Button variant="outline" onClick={loadTransactionHistory} disabled={transactionsLoading}>
+                                    <Button variant="outline" onClick={() => loadTransactionHistory()} disabled={transactionsLoading}>
                                         <RefreshCw className="mr-2 h-4 w-4" />
                                         Refresh
                                     </Button>
                                 </div>
                             </CardHeader>
                             <CardContent>
+                                {/* Filters */}
+                                <div className="grid gap-3 md:grid-cols-4 mb-4">
+                                    <div className="space-y-1">
+                                        <Label className="text-xs">Bottle</Label>
+                                        <Select value={filterBottleId || 'all'} onValueChange={v => setFilterBottleId(v === 'all' ? '' : v)}>
+                                            <SelectTrigger>
+                                                <SelectValue placeholder="All bottles" />
+                                            </SelectTrigger>
+                                            <SelectContent>
+                                                <SelectItem value="all">All bottles</SelectItem>
+                                                {allBottles.map(b => (
+                                                    <SelectItem key={b.id} value={String(b.id)}>{b.name}</SelectItem>
+                                                ))}
+                                            </SelectContent>
+                                        </Select>
+                                    </div>
+                                    <div className="space-y-1">
+                                        <Label className="text-xs">Recorded by</Label>
+                                        <Select value={filterUserId || 'all'} onValueChange={v => setFilterUserId(v === 'all' ? '' : v)}>
+                                            <SelectTrigger>
+                                                <SelectValue placeholder="All users" />
+                                            </SelectTrigger>
+                                            <SelectContent>
+                                                <SelectItem value="all">All users</SelectItem>
+                                                {users.map(u => (
+                                                    <SelectItem key={u.id} value={String(u.id)}>{u.name}</SelectItem>
+                                                ))}
+                                            </SelectContent>
+                                        </Select>
+                                    </div>
+                                    <div className="space-y-1">
+                                        <Label className="text-xs">From date</Label>
+                                        <Input type="date" value={filterStartDate} onChange={e => setFilterStartDate(e.target.value)} />
+                                    </div>
+                                    <div className="space-y-1">
+                                        <Label className="text-xs">To date</Label>
+                                        <Input type="date" value={filterEndDate} onChange={e => setFilterEndDate(e.target.value)} />
+                                    </div>
+                                </div>
+                                <div className="flex gap-2 mb-4">
+                                    <Button size="sm" onClick={loadTransactionHistory} disabled={transactionsLoading}>
+                                        <Search className="mr-2 h-4 w-4" />
+                                        Apply Filters
+                                    </Button>
+                                    <Button size="sm" variant="outline" onClick={() => {
+                                        setFilterBottleId('');
+                                        setFilterUserId('');
+                                        setFilterStartDate('');
+                                        setFilterEndDate('');
+                                        loadTransactionHistory({ bottleId: '', userId: '', startDate: '', endDate: '' });
+                                    }}>
+                                        Clear
+                                    </Button>
+                                </div>
+
                                 {transactionsLoading ? (
                                     <div className="space-y-4">
                                         {Array.from({ length: 5 }).map((_, i) => (
@@ -887,8 +955,8 @@ export default function SalesIndex({ bottles }: Props) {
                                                     <div className="flex gap-1">
                                                         <Button variant="ghost" size="sm" onClick={() => {
                                                             // Find all transactions in the same sale group
-                                                            const key = transaction.transaction_date.slice(0, 16);
-                                                            const group = transactions.filter(t => t.transaction_date.slice(0, 16) === key);
+                                                            const key = transaction.transaction_date.slice(0, 19);
+                                                            const group = transactions.filter(t => t.transaction_date.slice(0, 19) === key);
                                                             setReceipt(buildReceiptFromGroup(group));
                                                         }}>
                                                             <Receipt className="h-4 w-4" />
@@ -953,16 +1021,6 @@ export default function SalesIndex({ bottles }: Props) {
                                         className="pl-12"
                                     />
                                 </div>
-                            </div>
-                            <div className="space-y-2">
-                                <Label htmlFor="edit-date">Transaction Date</Label>
-                                <Input
-                                    id="edit-date"
-                                    type="date"
-                                    value={editForm.transaction_date}
-                                    max={new Date().toISOString().split('T')[0]}
-                                    onChange={(e) => setEditForm(f => ({ ...f, transaction_date: e.target.value }))}
-                                />
                             </div>
                         </div>
                         <div className="flex justify-end gap-2 pt-2">
@@ -1134,6 +1192,6 @@ export default function SalesIndex({ bottles }: Props) {
                     </DialogContent>
                 </Dialog>
             )}
-        </AppShell>
+        </AppSidebarLayout>
     );
 }
